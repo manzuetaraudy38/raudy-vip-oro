@@ -1,21 +1,27 @@
 //@version=6
-strategy("Robot Raudy - GOLD y EURUSD", overlay=true, default_qty_type=strategy.percent_of_equity, default_qty_value=10)
+indicator("Robot Señal Raudy - GOLD y EURUSD", overlay=true)
 
-// La línea azul que tú dibujas, jefe
+// === TU ESTRATEGIA DE LA FOTO, JEFE ===
+emaRapida = ta.ema(close, 9)
+emaLenta = ta.ema(close, 21)
+rsi = ta.rsi(close, 14)
+
+// Línea azul de tu foto, jefe - resistencia y soporte
 resistencia = ta.highest(high, 20)
 soporte = ta.lowest(low, 20)
 
-plot(resistencia, color=color.blue, linewidth=2)
-plot(soporte, color=color.blue, linewidth=2)
+plot(resistencia, "Resistencia", color=color.blue, linewidth=2)
+plot(soporte, "Soporte", color=color.blue, linewidth=2)
+plot(emaRapida, "EMA 9", color=color.yellow, linewidth=1)
 
-// Robot vende cuando rompe soporte, jefe
-if close < soporte
-    strategy.entry("VENTA", strategy.short)
+// === SEÑALES, JEFE ===
+señalCompra = close > resistencia and emaRapida > emaLenta and rsi > 50
+señalVenta = close < soporte and emaRapida < emaLenta and rsi < 50
 
-// Robot compra cuando rompe resistencia, jefe
-if close > resistencia
-    strategy.entry("COMPRA", strategy.long)
+// Flechas igual que en tu foto, jefe
+plotshape(señalCompra, title="COMPRAR", location=location.belowbar, color=color.green, style=shape.labelup, text="COMPRAR", textcolor=color.white, size=size.large)
+plotshape(señalVenta, title="VENDER", location=location.abovebar, color=color.red, style=shape.labeldown, text="VENDER", textcolor=color.white, size=size.large)
 
-// Salida rápida, jefe - no dejar perder mucho
-strategy.exit("Salida", from_entry="VENTA", profit=100, loss=50)
-strategy.exit("Salida2", from_entry="COMPRA", profit=100, loss=50)
+// Alertas para tu celular, jefe
+alertcondition(señalCompra, title="Señal COMPRA", message="RAUDY: COMPRAR {{ticker}} en {{close}}")
+alertcondition(señalVenta, title="Señal VENTA", message="RAUDY: VENDER {{ticker}} en {{close}}")
