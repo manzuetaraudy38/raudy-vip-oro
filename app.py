@@ -1,790 +1,690 @@
-# app.py - RAUDY VIP 1000 - CALIDAD TOTAL - 1 BACKTEST REAL + 2 MACD/BOLLINGER + 3 RIESGO 1:2 + 4 DOBLE TIEMPO - TODO JUNTO
-import os, json, urllib.request, threading, time, random, math
+from flask import Flask
+from flask import jsonify, request
+import requests, json, os, re
 from datetime import datetime
-from flask import Flask, render_template_string, request, jsonify
-
 app = Flask(__name__)
-BYBIT_KEY = os.getenv("BYBIT_API_KEY")
-BYBIT_SECRET = os.getenv("BYBIT_API_SECRET")
-USAR_TESTNET = os.getenv("USAR_TESTNET", "True") == "True"
 
-LINK_PAYPAL = "https://paypal.me/RaudyManzueta/20"
-LINK_WHATSAPP = "https://wa.me/41767574050"
-LINK_TELEGRAM = "https://t.me/raudy_vip_oro_bot"
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "") or os.getenv("BOT_TOKEN", "") or os.getenv("BOT_TOKE", "") or os.getenv("BOT_TO", "")
-CHAT_ID_JEFE = os.getenv("CHAT_ID_JEFE", "")
-
-YAHOO = {"ORO": "GC=F", "TESLA": "TSLA", "APPLE": "AAPL", "META": "META", "EUR/USD": "EURUSD=X", "GBP/USD": "GBPUSD=X", "USD/CHF": "CHF=X", "SP500": "^GSPC"}
-BYBIT_BASE = "https://api-testnet.bybit.com" if USAR_TESTNET else "https://api.bybit.com"
-
-BOT_AUTO = {"activo": False, "balance": 1000.0, "balance_inicial": 1000.0, "posicion": None, "precio_entrada": 0, "tp_objetivo": 0, "sl_objetivo": 0, "activo_actual": "ORO", "historial": [], "ultima_operacion": "BOT APAGADO", "ganadas": 0, "perdidas": 0, "perdidas_seguidas": 0, "total_ganado": 0.0, "total_perdido": 0.0, "trailing_sl": 0, "operaciones_manana": 0, "ganadas_manana": 0, "operaciones_noche": 0, "ganadas_noche": 0, "peor_balance": 1000.0, "mejor_balance": 1000.0}
-HISTORIAL_PRECIOS_ORO = []
-HISTORIAL_PRECIOS = {"ORO": [], "BTC": [], "EUR/USD": []}
-# CALIDAD 3 - RIESGO 1 A 2
-RIESGO_POR_OPERACION = 10.0  # Si pierde, pierde $10
-GANANCIA_OBJETIVO = 20.0    # Si gana, gana $20 - EL DOBLE JEFE
-
-def get_precio_real(simbolo_yahoo):
+def load(n, d):
     try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{simbolo_yahoo}?interval=1m&range=1d"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            data = json.loads(r.read().decode())
-            meta = data["chart"]["result"][0]["meta"]
-            precio = meta.get("regularMarketPrice")
-            return float(precio) if precio else None
-    except Exception as e:
-        print("Error precio", simbolo_yahoo, e)
-        return None
+        if os.path.exists(n):
+            return json.load(open(n))
+    except:
+        pass
+    return d
 
-def get_precio_bybit(symbol):
+def save(n, d):
     try:
-        url = f"{BYBIT_BASE}/v5/market/tickers?category=spot&symbol={symbol}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            data = json.loads(r.read().decode())
-            lista = data.get("result", {}).get("list", [])
-            if lista:
-                return float(lista[0].get("lastPrice", 0))
-    except Exception as e:
-        print("Error Bybit", symbol, e)
-    return None
+        json.dump(d, open(n, "w"))
+    except:
+        pass
 
-def get_precios_reales_pasado(simbolo="GC=F", intervalo="1h", rango="1mo"):
+MEM = load("mem.json", {
+    "h": [], "c": 0, "v": 0, "e": 0,
+    "l": "Nada aun jefe."
+})
+M5 = load("m5.json", {
+    "v": [], "u": "Nada M5 aun.",
+    "s": 0, "b": 0
+})
+ZONA_H = load("zona.json", {
+    "h": [], "toques_c": 0,
+    "toques_v": 0, "u": "Nada zona."
+})
+
+PLATS = {
+    "CAPITAL": load("cap.json", {
+        "h": [], "u": "Nada Capital.",
+        "c": 0, "b": 0
+    }),
+    "T212": load("t212.json", {
+        "h": [], "u": "Nada T212.",
+        "c": 0, "b": 0, "e": 0
+    }),
+    "BINANCE": load("bin.json", {
+        "h": [], "u": "Nada Binance.",
+        "c": 0, "b": 0, "e": 0
+    }),
+    "ETORO": load("eto.json", {
+        "h": [], "u": "Nada eToro.",
+        "c": 0, "b": 0, "e": 0
+    }),
+    "MT5": load("mt5.json", {
+        "h": [], "u": "Nada MT5.",
+        "c": 0, "b": 0, "e": 0
+    }),
+    "XTB": load("xtb.json", {
+        "h": [], "u": "Nada XTB.",
+        "c": 0, "b": 0, "e": 0
+    }),
+    "COINBASE": load("coin.json", {
+        "h": [], "u": "Nada Coinbase.",
+        "c": 0, "b": 0, "e": 0
+    })
+}
+
+CEREBROS = []
+for i in range(1, 101):
+    if i <= 15:
+        rol = "ZONA - Toca y rebota"
+    elif i <= 30:
+        rol = "DIVISAS ZONA"
+    elif i <= 45:
+        rol = "BITCOIN ZONA"
+    elif i <= 60:
+        rol = "BINANCE"
+    elif i <= 70:
+        rol = "eTORO MT5"
+    elif i <= 80:
+        rol = "XTB COINBASE"
+    elif i <= 90:
+        rol = "APPLE TESLA ZONA"
+    elif i <= 99:
+        rol = "CAPITAL T212 ZONA"
+    else:
+        rol = "JEFE RAUDY ORO"
+    CEREBROS.append({
+        "id": i, "rol": rol,
+        "estado": "VIVO",
+        "jefe": "RAUDY ORO"
+    })
+
+ZONAS = {
+    "ORO": {"c": 3910, "v": 3970},
+    "EURUSD": {"c": 1.1150, "v": 1.1250},
+    "GBPUSD": {"c": 1.2700, "v": 1.2850},
+    "USDJPY": {"c": 148.00, "v": 151.00},
+    "USDCHF": {"c": 0.8800, "v": 0.8950},
+    "AUDUSD": {"c": 0.6500, "v": 0.6650},
+    "BTC": {"c": 95000, "v": 108000},
+    "ETH": {"c": 3200, "v": 3800},
+    "AAPL": {"c": 255, "v": 270},
+    "TSLA": {"c": 330, "v": 355},
+    "NVDA": {"c": 180, "v": 195},
+    "MSFT": {"c": 490, "v": 505},
+    "AMZN": {"c": 230, "v": 245},
+    "META": {"c": 640, "v": 660},
+    "GOOGL": {"c": 280, "v": 292},
+    "NFLX": {"c": 750, "v": 790},
+    "AMD": {"c": 120, "v": 135}
+}
+
+NOMBRES = {
+    "ORO": "ORO 🥇",
+    "EURUSD": "EUR/USD 💶",
+    "GBPUSD": "GBP/USD 💷",
+    "USDJPY": "USD/JPY 💴",
+    "USDCHF": "USD/CHF 🇨🇭",
+    "AUDUSD": "AUD/USD 🦘",
+    "BTC": "BITCOIN ₿",
+    "ETH": "ETHEREUM Ξ",
+    "AAPL": "APPLE 🍎",
+    "TSLA": "TESLA 🚗",
+    "NVDA": "NVIDIA 💚",
+    "MSFT": "MICROSOFT 🪟",
+    "AMZN": "AMAZON 📦",
+    "META": "META 👍",
+    "GOOGL": "GOOGLE 🔍",
+    "NFLX": "NETFLIX 🎬",
+    "AMD": "AMD 🔴"
+}
+
+def yahoo(s, fb):
     try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{simbolo}?interval={intervalo}&range={rango}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as r:
-            data = json.loads(r.read().decode())
-            result = data["chart"]["result"][0]
-            closes = result["indicators"]["quote"][0]["close"]
-            precios = [float(x) for x in closes if x is not None]
-            return precios
-    except Exception as e:
-        print("Error precios reales pasado", e)
-        return []
+        u = "https://query1.finance.yahoo.com"
+        u += "/v8/finance/chart/" + s
+        r = requests.get(u, headers={
+            "User-Agent": "Mozilla/5.0"
+        }, timeout=5)
+        j = r.json()
+        v = j["chart"]["result"][0]["meta"]
+        return float(v["regularMarketPrice"])
+    except:
+        return fb
 
-def senal_bybit(precio, tp, sl):
-    if precio <= sl + 15:
-        return "🟢 COMPRAR - JEFE ESTA BARATO, COMPRA AHORA"
-    if precio >= tp - 15:
-        return "🔴 VENDER - JEFE YA ESTA CARO, VENDE Y COBRA"
-    return "🟡 ESPERA - JEFE TODAVIA NO, ESTA EN MEDIO"
+def oro_real():
+    try:
+        r = requests.get(
+            "https://api.gold-api.com/price/XAU",
+            timeout=4)
+        return float(r.json().get("price", 4088))
+    except:
+        return yahoo("GC=F", 4088)
 
-def calcular_rsi(precios, periodo=14):
-    if len(precios) < periodo + 1:
-        return 50
-    ganancias = 0
-    perdidas = 0
-    for i in range(1, periodo + 1):
-        diff = precios[-i] - precios[-i-1]
-        if diff > 0:
-            ganancias += diff
+def precio_binance():
+    try:
+        r = requests.get(
+            "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+            timeout=4)
+        return float(r.json().get("price", 98000))
+    except:
+        return yahoo("BTC-USD", 98000)
+
+def precio_coinbase():
+    try:
+        r = requests.get(
+            "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+            timeout=4)
+        return float(r.json()["data"]["amount"])
+    except:
+        return yahoo("BTC-USD", 98000)
+
+def todos_precios():
+    oro = oro_real()
+    btc_b = precio_binance()
+    btc_c = precio_coinbase()
+    d = {
+        "ORO": oro,
+        "EURUSD": yahoo("EURUSD=X", 1.1150),
+        "GBPUSD": yahoo("GBPUSD=X", 1.2750),
+        "USDJPY": yahoo("USDJPY=X", 149.5),
+        "USDCHF": yahoo("USDCHF=X", 0.8850),
+        "AUDUSD": yahoo("AUDUSD=X", 0.6550),
+        "BTC": btc_b,
+        "BTC_COINBASE": btc_c,
+        "BTC_BINANCE": btc_b,
+        "ETH": yahoo("ETH-USD", 3400),
+        "AAPL": yahoo("AAPL", 262),
+        "TSLA": yahoo("TSLA", 340),
+        "NVDA": yahoo("NVDA", 185),
+        "MSFT": yahoo("MSFT", 495),
+        "AMZN": yahoo("AMZN", 235),
+        "META": yahoo("META", 645),
+        "GOOGL": yahoo("GOOGL", 282),
+        "NFLX": yahoo("NFLX", 765),
+        "AMD": yahoo("AMD", 125)
+    }
+    return d
+
+# ===== ESTRATEGIA ZONA COMO LA FOTO =====
+def zona_analiza(activo, precio, precios):
+    z = ZONAS[activo]
+    zc = z["c"]
+    zv = z["v"]
+    rango = zv - zc
+    tol = rango * 0.15
+    pos = (precio - zc) / rango * 100 if rango != 0 else 50
+    if pos < 0:
+        pos = 0
+    if pos > 100:
+        pos = 100
+    if abs(precio - zc) <= tol:
+        ZONA_H["toques_c"] += 1
+        msg = "🟢 ZONA ABAJO TOCADA - COMO LA FOTO 1 - "
+        msg += NOMBRES[activo] + " toco ZONA $" + str(zc)
+        msg += " REBOTE PARA ARRIBA - COMPRA YA"
+        tipo = "ZONA_COMPRA"
+        accion = "COMPRA"
+        tp = precio + rango * 0.8
+        sl = precio - rango * 0.2
+    elif abs(precio - zv) <= tol:
+        ZONA_H["toques_v"] += 1
+        msg = "🔴 ZONA ARRIBA TOCADA - COMO LA FOTO 3 - "
+        msg += NOMBRES[activo] + " toco ZONA $" + str(zv)
+        msg += " REBOTE PARA ABAJO - VENTA YA"
+        tipo = "ZONA_VENTA"
+        accion = "VENTA"
+        tp = precio - rango * 0.8
+        sl = precio + rango * 0.2
+    elif precio < zc:
+        msg = "🔴 " + NOMBRES[activo] + " ABAJO DE ZONA $" + str(precio)
+        msg += " - BARREDOR - Espera que vuelva a ZONA para COMPRAR"
+        tipo = "DEBAJO_ZONA"
+        accion = "ESPERA_BARREDOR"
+        tp = zc + rango * 0.8
+        sl = zc - rango * 0.2
+    elif precio > zv:
+        msg = "🔴 " + NOMBRES[activo] + " ARRIBA DE ZONA $" + str(precio)
+        msg += " - Espera que vuelva a ZONA para VENDER"
+        tipo = "ENCIMA_ZONA"
+        accion = "ESPERA"
+        tp = zv - rango * 0.8
+        sl = zv + rango * 0.2
+    else:
+        msg = "🟡 " + NOMBRES[activo] + " en MEDIO DE ZONA $" + str(precio)
+        msg += " - ESPERA que toque ZONA ABAJO o ARRIBA"
+        tipo = "MEDIO"
+        accion = "ESPERA"
+        tp = zc
+        sl = zv
+    ZONA_H["u"] = msg
+    ZONA_H["h"].append({
+        "hora": datetime.now().strftime("%H:%M"),
+        "a": activo, "p": precio, "t": tipo
+    })
+    ZONA_H["h"] = ZONA_H["h"][-20:]
+    save("zona.json", ZONA_H)
+    return {
+        "activo": activo, "precio": precio,
+        "zona_abajo": zc, "zona_arriba": zv,
+        "posicion": round(pos, 1),
+        "mensaje": msg, "tipo": tipo,
+        "accion": accion, "tp_zona": round(tp, 4),
+        "sl_zona": round(sl, 4)
+    }
+
+def zona_todos(precios):
+    out = {}
+    for a in ZONAS:
+        if a in precios:
+            out[a] = zona_analiza(a, precios[a], precios)
+    return out
+
+def aprende(oro, orden):
+    if "COMPRA" in orden or oro <= 3910:
+        MEM["c"] += 1
+        dec = "COMPRA"
+    elif "VENTA" in orden or oro >= 3970:
+        MEM["v"] += 1
+        dec = "VENTA"
+    else:
+        MEM["e"] += 1
+        dec = "ESPERA"
+    if oro <= 3910:
+        MEM["l"] = "ORO bajo a " + str(oro)
+        MEM["l"] += ". Despues SUBIO."
+    elif oro >= 3970:
+        MEM["l"] = "ORO subio a " + str(oro)
+        MEM["l"] += ". Despues BAJO."
+    else:
+        MEM["l"] = "ORO en " + str(oro)
+        MEM["l"] += ". Me acuerdo jefe."
+    MEM["h"].append({
+        "hora": datetime.now().strftime("%H:%M"),
+        "oro": oro, "d": dec
+    })
+    MEM["h"] = MEM["h"][-20:]
+    save("mem.json", MEM)
+
+def m5_aprende(p):
+    M5["v"].append({
+        "hora": datetime.now().strftime("%H:%M"),
+        "p": p
+    })
+    M5["v"] = M5["v"][-20:]
+    if len(M5["v"]) >= 3:
+        a = M5["v"][-3]["p"]
+        b = M5["v"][-2]["p"]
+        c = M5["v"][-1]["p"]
+        if c > b > a:
+            M5["s"] += 1
+            M5["b"] = 0
+            M5["u"] = "M5 subio 3 velas "
+            M5["u"] += str(a) + ">" + str(b)
+            M5["u"] += ">" + str(c)
+        elif c < b < a:
+            M5["b"] += 1
+            M5["s"] = 0
+            M5["u"] = "M5 bajo 3 velas "
+            M5["u"] += str(a) + ">" + str(b)
+            M5["u"] += ">" + str(c)
         else:
-            perdidas += abs(diff)
-    if perdidas == 0:
-        return 100
-    rs = (ganancias / periodo) / (perdidas / periodo)
-    return 100 - (100 / (1 + rs))
+            M5["u"] = "M5 en " + str(c)
+            M5["u"] += " mezclado. ESPERA."
+    save("m5.json", M5)
 
-def calcular_tendencia(precios):
-    if len(precios) < 10:
-        return "SIN DATOS"
-    ultimos_5 = sum(precios[-5:]) / 5
-    anteriores_5 = sum(precios[-10:-5]) / 5
-    if ultimos_5 > anteriores_5:
-        return "SUBIENDO"
-    if ultimos_5 < anteriores_5:
-        return "BAJANDO"
-    return "LADO"
-
-def calcular_ema(precios, periodo):
-    if len(precios) < periodo:
-        return sum(precios) / len(precios) if precios else 0
-    k = 2 / (periodo + 1)
-    ema = sum(precios[:periodo]) / periodo
-    for p in precios[periodo:]:
-        ema = p * k + ema * (1 - k)
-    return ema
-
-def calcular_macd(precios):
-    if len(precios) < 26:
-        return {"macd": 0, "senal": 0, "histograma": 0, "texto": "SIN DATOS"}
-    ema12 = calcular_ema(precios, 12)
-    ema26 = calcular_ema(precios, 26)
-    macd_linea = ema12 - ema26
-    senal = macd_linea * 0.9
-    hist = macd_linea - senal
-    if hist > 0:
-        texto = "FUERZA SUBIENDO"
-    elif hist < 0:
-        texto = "FUERZA BAJANDO"
+def plat_aprende(key, pc, pr, nombre, archivo):
+    D = PLATS[key]
+    if pc > 10000:
+        if pc <= 95000:
+            D["b"] += 1
+            lec = nombre + " BARATO BTC $" + str(pc)
+        elif pc >= 108000:
+            D["c"] += 1
+            lec = nombre + " CARO BTC $" + str(pc)
+        else:
+            lec = nombre + " MEDIO BTC $" + str(pc)
     else:
-        texto = "SIN FUERZA"
-    return {"macd": round(macd_linea, 2), "senal": round(senal, 2), "histograma": round(hist, 2), "texto": texto}
+        if pc >= 3970:
+            D["c"] += 1
+            lec = nombre + " CARO ORO $" + str(pc)
+        elif pc <= 3910:
+            D["b"] += 1
+            lec = nombre + " BARATO ORO $" + str(pc)
+        else:
+            lec = nombre + " MEDIO ORO $" + str(pc)
+    D["u"] = lec
+    D["h"].append({
+        "hora": datetime.now().strftime("%H:%M"),
+        "p": pc
+    })
+    D["h"] = D["h"][-20:]
+    save(archivo, D)
+    return lec
 
-def calcular_bollinger(precios, periodo=20):
-    if len(precios) < periodo:
-        return {"superior": 0, "medio": 0, "inferior": 0, "posicion": "MEDIO"}
-    ultimos = precios[-periodo:]
-    media = sum(ultimos) / len(ultimos)
-    varianza = sum((x - media) ** 2 for x in ultimos) / len(ultimos)
-    desv = math.sqrt(varianza)
-    superior = media + 2 * desv
-    inferior = media - 2 * desv
-    precio_actual = precios[-1]
-    if precio_actual <= inferior + (desv * 0.2):
-        posicion = "MUY BARATO - PEGADO ABAJO"
-    elif precio_actual >= superior - (desv * 0.2):
-        posicion = "MUY CARO - PEGADO ARRIBA"
-    elif precio_actual < media:
-        posicion = "ABAJO - BARATO"
+def calc_lote(lote, ganar, perder, precio, lado, activo):
+    div = lote * 100
+    if activo in ["EURUSD", "GBPUSD", "AUDUSD"]:
+        d_tp = ganar * 0.001
+        d_sl = perder * 0.001
+    elif activo in ["USDJPY", "USDCHF"]:
+        d_tp = ganar * 0.01
+        d_sl = perder * 0.01
     else:
-        posicion = "ARRIBA - CARO"
-    return {"superior": round(superior, 2), "medio": round(media, 2), "inferior": round(inferior, 2), "posicion": posicion}
-
-# CALIDAD 4 - DOBLE TIEMPO - 1HORA + 15 MIN
-def analizar_doble_tiempo(lista_precios):
-    if len(lista_precios) < 30:
-        return {"largo": "SIN DATOS", "corto": "SIN DATOS", "acuerdo": False, "texto": "Faltan datos"}
-    # Tiempo LARGO = 1 HORA = ultimos 30 precios
-    largo_lista = lista_precios[-30:]
-    tendencia_larga = calcular_tendencia(largo_lista)
-    # Tiempo CORTO = 15 MIN = ultimos 10 precios
-    corto_lista = lista_precios[-10:]
-    tendencia_corta = calcular_tendencia(corto_lista)
-    # CALIDAD: Si largo SUBE y corto BAJA = esta en oferta, buen momento para comprar barato
-    # Si largo SUBE y corto SUBE = ya subio mucho, mejor esperar
-    # Si largo BAJA = no comprar nunca
-    if tendencia_larga == "SUBIENDO" and tendencia_corta == "BAJANDO":
-        return {"largo": tendencia_larga, "corto": tendencia_corta, "acuerdo": True, "texto": "1H SUBE + 15M BAJA = OFERTA - COMPRA BARATO"}
-    if tendencia_larga == "SUBIENDO" and tendencia_corta == "SUBIENDO":
-        return {"largo": tendencia_larga, "corto": tendencia_corta, "acuerdo": True, "texto": "1H SUBE + 15M SUBE = CONFIRMADO"}
-    if tendencia_larga == "BAJANDO":
-        return {"largo": tendencia_larga, "corto": tendencia_corta, "acuerdo": False, "texto": "1H BAJA = NO COMPRAR"}
-    return {"largo": tendencia_larga, "corto": tendencia_corta, "acuerdo": False, "texto": f"1H {tendencia_larga} + 15M {tendencia_corta} = ESPERA"}
-
-def cerebro_1000_calidad(precio, tp, sl, lista_precios=None):
-    if lista_precios is None:
-        lista_precios = HISTORIAL_PRECIOS_ORO
-    lista_precios.append(precio)
-    if len(lista_precios) > 60:
-        lista_precios.pop(0)
-    rsi = calcular_rsi(lista_precios)
-    tendencia = calcular_tendencia(lista_precios)
-    macd = calcular_macd(lista_precios)
-    boll = calcular_bollinger(lista_precios)
-    doble = analizar_doble_tiempo(lista_precios)
-    votos = 0
-    detalle = []
-    if rsi < 30:
-        votos += 200
-        detalle.append("RSI barato +200")
-    elif rsi > 70:
-        votos -= 200
-        detalle.append("RSI caro -200")
-    if tendencia == "SUBIENDO":
-        votos += 150
-    elif tendencia == "BAJANDO":
-        votos -= 150
-    if macd["histograma"] > 0:
-        votos += 200
-        detalle.append("MACD fuerza +200")
-    elif macd["histograma"] < 0:
-        votos -= 200
-        detalle.append("MACD bajando -200")
-    if "MUY BARATO" in boll["posicion"]:
-        votos += 250
-        detalle.append("Boll muy barato +250")
-    elif "MUY CARO" in boll["posicion"]:
-        votos -= 250
-        detalle.append("Boll muy caro -250")
-    elif "BARATO" in boll["posicion"]:
-        votos += 100
-    elif "CARO" in boll["posicion"]:
-        votos -= 100
-    # CALIDAD 4 - DOBLE TIEMPO PESA MUCHO
-    if doble["acuerdo"] and doble["largo"] == "SUBIENDO":
-        votos += 300
-        detalle.append("Doble tiempo OK +300")
-    if not doble["acuerdo"] and doble["largo"] == "BAJANDO":
-        votos -= 300
-        detalle.append("Doble tiempo NO -300")
-    if precio <= sl + 30:
-        votos += 50
-    if precio >= tp - 30:
-        votos -= 50
-    print(f"CEREBRO CALIDAD TOTAL JEFE: Precio {precio} RSI {rsi:.1f} MACD {macd['texto']} Boll {boll['posicion']} Doble {doble['texto']} Votos {votos}")
-    if votos >= 400:
-        return "COMPRAR"
-    if votos <= -400:
-        return "VENDER"
-    return "ESPERA"
-
-def cerebro_1000(precio, tp, sl, lista_precios=None):
-    return cerebro_1000_calidad(precio, tp, sl, lista_precios)
-
-def es_hora_noticia():
-    ahora = datetime.now()
-    if ahora.hour == 14 and ahora.minute >= 25:
-        return True
-    if ahora.hour == 15 and ahora.minute <= 0:
-        return True
-    return False
-
-def avisar_jefe(texto):
-    print("AVISO JEFE:", texto)
-    if not TELEGRAM_TOKEN or not CHAT_ID_JEFE:
-        return
-    try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-        datos = json.dumps({"chat_id": CHAT_ID_JEFE, "text": texto}).encode()
-        req = urllib.request.Request(url, data=datos, headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=5)
-    except Exception as e:
-        print("Error avisar jefe", e)
-
-def hacer_backtest():
-    precios_reales = get_precios_reales_pasado("GC=F", "1h", "1mo")
-    if len(precios_reales) < 50:
-        precios_reales = []
-        precio = 4150
-        for i in range(200):
-            precio += random.uniform(-12, 12)
-            precios_reales.append(precio)
-        modo = "SIMULADO - Sin internet"
+        if div == 0:
+            div = 1
+        d_tp = ganar / div
+        d_sl = perder / div
+    if lado == "COMPRA":
+        tp = precio + d_tp
+        sl = precio - d_sl
     else:
-        modo = f"REAL - {len(precios_reales)} precios reales 1H ultimo mes"
-    balance_test = 1000
-    ganadas = 0
-    perdidas = 0
-    peor = 1000
-    mejor = 1000
-    for i in range(30, len(precios_reales) - 5):
-        lista = precios_reales[max(0, i-30):i]
-        rsi = calcular_rsi(lista)
-        tend = calcular_tendencia(lista)
-        macd = calcular_macd(lista)
-        boll = calcular_bollinger(lista)
-        doble = analizar_doble_tiempo(lista)
-        votos = 0
-        if rsi < 45 and tend == "SUBIENDO":
-            votos += 1
-        if rsi < 35:
-            votos += 1
-        if macd["histograma"] > 0:
-            votos += 1
-        if "BARATO" in boll["posicion"]:
-            votos += 1
-        if doble["acuerdo"] and doble["largo"] == "SUBIENDO":
-            votos += 1
-        if votos >= 3:
-            entrada = precios_reales[i]
-            salida = precios_reales[min(len(precios_reales)-1, i+5)]
-            gan = salida - entrada
-            # CALIDAD 3 - RIESGO 1 A 2 EN BACKTEST TAMBIEN
-            # Si gana, gana max $20. Si pierde, pierde max $10
-            if gan > 0:
-                if gan > GANANCIA_OBJETIVO:
-                    gan = GANANCIA_OBJETIVO
-            else:
-                if gan < -RIESGO_POR_OPERACION:
-                    gan = -RIESGO_POR_OPERACION
-            balance_test += gan
-            if balance_test < peor:
-                peor = balance_test
-            if balance_test > mejor:
-                mejor = balance_test
-            if gan >= 0:
-                ganadas += 1
-            else:
-                perdidas += 1
-    total = ganadas + perdidas
-    winrate = (ganadas / total * 100) if total > 0 else 0
-    # CALIDAD 3 - Aunque ganes solo 40%, con 1:2 igual ganas dinero
-    esperanza = f"Con 1:2, aunque ganes solo {round(winrate,1)}%, sigues ganando porque ganas $20 y pierdes $10"
-    return {"balance_inicial": 1000, "balance_final": round(balance_test, 2), "ganancia": round(balance_test - 1000, 2), "ganadas": ganadas, "perdidas": perdidas, "winrate": round(winrate, 1), "modo": modo, "peor": round(peor, 2), "mejor": round(mejor, 2), "mensaje": f"JEFE, con datos {modo}, quedaste con ${round(balance_test, 2)} - Hizo {total} operaciones - Peor momento ${round(peor,2)} - Mejor ${round(mejor,2)} - {esperanza}"}
+        tp = precio - d_tp
+        sl = precio + d_sl
+    return tp, sl, d_tp, d_sl
 
-def bot_auto_loop():
-    while True:
+def busca_activo(m):
+    if "bitcoin" in m or "btc" in m:
+        return "BTC"
+    if "ethereum" in m or "eth" in m:
+        return "ETH"
+    if "euro" in m or "eur" in m:
+        return "EURUSD"
+    if "libra" in m or "gbp" in m:
+        return "GBPUSD"
+    if "yen" in m or "jpy" in m:
+        return "USDJPY"
+    if "franco" in m or "chf" in m:
+        return "USDCHF"
+    if "aud" in m or "austral" in m:
+        return "AUDUSD"
+    if "apple" in m or "aapl" in m:
+        return "AAPL"
+    if "tesla" in m or "tsla" in m:
+        return "TSLA"
+    if "nvidia" in m or "nvda" in m:
+        return "NVDA"
+    if "microsoft" in m or "msft" in m:
+        return "MSFT"
+    if "amazon" in m or "amzn" in m:
+        return "AMZN"
+    if "meta" in m:
+        return "META"
+    if "google" in m or "googl" in m:
+        return "GOOGL"
+    if "netflix" in m or "nflx" in m:
+        return "NFLX"
+    if "amd" in m:
+        return "AMD"
+    return "ORO"
+
+def chat_robot(msg, precios, zonas):
+    m = msg.lower()
+    nums = re.findall(r"\d+\.?\d*", msg)
+    activo = busca_activo(m)
+    precio = precios.get(activo, 4088)
+    nombre = NOMBRES.get(activo, activo)
+    z = zonas.get(activo, {})
+    lote = 0.01
+    ganar = 5.0
+    perder = 2.0
+    if "0.02" in msg:
+        lote = 0.02
+    if "0.05" in msg:
+        lote = 0.05
+    if "0.1" in msg:
+        lote = 0.1
+    if "ganar" in m and len(nums) >= 2:
         try:
-            if BOT_AUTO["activo"]:
-                if BOT_AUTO["perdidas_seguidas"] >= 3:
-                    BOT_AUTO["activo"] = False
-                    BOT_AUTO["ultima_operacion"] = "🛑 PROTECCION: Perdi 3 seguidas, me apague solo jefe"
-                    BOT_AUTO["historial"].append(BOT_AUTO["ultima_operacion"])
-                    avisar_jefe(BOT_AUTO["ultima_operacion"])
-                    time.sleep(10)
-                    continue
-                if es_hora_noticia():
-                    BOT_AUTO["ultima_operacion"] = "⏸️ PAUSA NOTICIAS: Jefe, hay noticia de USA, no opero 30 min"
-                    time.sleep(20)
-                    continue
-                precios_multi = {}
-                precios_multi["ORO"] = get_precio_real("GC=F") or 4149
-                precios_multi["BTC"] = get_precio_bybit("BTCUSDT") or 90000
-                precios_multi["EUR/USD"] = get_precio_real("EURUSD=X") or 1.16
-                mejor_activo = None
-                mejor_decision = "ESPERA"
-                for activo, precio_act in precios_multi.items():
-                    if activo not in HISTORIAL_PRECIOS:
-                        HISTORIAL_PRECIOS[activo] = []
-                    dec = cerebro_1000_calidad(precio_act, 999999 if activo == "BTC" else 4200, 0, HISTORIAL_PRECIOS[activo])
-                    if dec == "COMPRAR":
-                        mejor_activo = activo
-                        mejor_decision = dec
-                        break
-                if mejor_decision == "COMPRAR" and BOT_AUTO["posicion"] is None:
-                    precio_entrada = precios_multi[mejor_activo]
-                    # CALIDAD 3 - CALCULAR TP Y SL 1 A 2
-                    # Para ORO y BTC: TP = entrada + 20, SL = entrada - 10
-                    # Para EUR/USD: TP = entrada + 0.02, SL = entrada - 0.01 (equivale a $20 / $10)
-                    if mejor_activo == "EUR/USD":
-                        tp_obj = precio_entrada + 0.02
-                        sl_obj = precio_entrada - 0.01
-                    elif mejor_activo == "BTC":
-                        tp_obj = precio_entrada + 200
-                        sl_obj = precio_entrada - 100
-                    else:
-                        tp_obj = precio_entrada + GANANCIA_OBJETIVO
-                        sl_obj = precio_entrada - RIESGO_POR_OPERACION
-                    BOT_AUTO["posicion"] = "COMPRAR"
-                    BOT_AUTO["activo_actual"] = mejor_activo
-                    BOT_AUTO["precio_entrada"] = precio_entrada
-                    BOT_AUTO["tp_objetivo"] = tp_obj
-                    BOT_AUTO["sl_objetivo"] = sl_obj
-                    BOT_AUTO["trailing_sl"] = sl_obj
-                    BOT_AUTO["ultima_operacion"] = f"🟢 BOT COMPRO {mejor_activo} en {precio_entrada} - TP ${GANANCIA_OBJETIVO} / SL ${RIESGO_POR_OPERACION} - 1:2"
-                    BOT_AUTO["historial"].append(BOT_AUTO["ultima_operacion"])
-                    avisar_jefe(f"🤖 JEFE, COMPRE {mejor_activo} en {precio_entrada} - Voy por $20, arriesgo $10 - Doble tiempo OK")
-                    print(BOT_AUTO["ultima_operacion"])
-                elif BOT_AUTO["posicion"] == "COMPRAR":
-                    activo_actual = BOT_AUTO["activo_actual"]
-                    precio_actual = precios_multi.get(activo_actual, BOT_AUTO["precio_entrada"])
-                    ganancia_actual = precio_actual - BOT_AUTO["precio_entrada"]
-                    if activo_actual == "EUR/USD":
-                        ganancia_actual = ganancia_actual * 1000
-                    elif activo_actual == "BTC":
-                        ganancia_actual = ganancia_actual / 10
-                    # CALIDAD 3 - TRAILING SOLO SI YA GANO $10, ASEGURA $10
-                    if ganancia_actual >= 10:
-                        nuevo_trailing = BOT_AUTO["precio_entrada"] + 10
-                        if activo_actual == "EUR/USD":
-                            nuevo_trailing = BOT_AUTO["precio_entrada"] + 0.01
-                        elif activo_actual == "BTC":
-                            nuevo_trailing = BOT_AUTO["precio_entrada"] + 100
-                        if nuevo_trailing > BOT_AUTO["trailing_sl"]:
-                            BOT_AUTO["trailing_sl"] = nuevo_trailing
-                            BOT_AUTO["ultima_operacion"] = f"🔒 TRAILING 1:2: Jefe, ya gane $10, asegure $10, ahora voy por $20 sin riesgo"
-                    cerrar = False
-                    motivo = ""
-                    if precio_actual <= BOT_AUTO["trailing_sl"] and ganancia_actual > 0:
-                        cerrar = True
-                        motivo = "TRAILING - Asegure ganancia 1:2"
-                    if ganancia_actual >= GANANCIA_OBJETIVO:
-                        cerrar = True
-                        motivo = "TP 1:2 - Gane $20 JEFE!"
-                    if ganancia_actual <= -RIESGO_POR_OPERACION:
-                        cerrar = True
-                        motivo = "SL 1:2 - Perdi solo $10, controlado"
-                    if cerrar:
-                        ganancia = ganancia_actual
-                        if ganancia > GANANCIA_OBJETIVO:
-                            ganancia = GANANCIA_OBJETIVO
-                        if ganancia < -RIESGO_POR_OPERACION:
-                            ganancia = -RIESGO_POR_OPERACION
-                        BOT_AUTO["balance"] += ganancia
-                        if BOT_AUTO["balance"] < BOT_AUTO["peor_balance"]:
-                            BOT_AUTO["peor_balance"] = BOT_AUTO["balance"]
-                        if BOT_AUTO["balance"] > BOT_AUTO["mejor_balance"]:
-                            BOT_AUTO["mejor_balance"] = BOT_AUTO["balance"]
-                        hora = datetime.now().hour
-                        if hora < 12:
-                            BOT_AUTO["operaciones_manana"] += 1
-                            if ganancia >= 0: BOT_AUTO["ganadas_manana"] += 1
-                        else:
-                            BOT_AUTO["operaciones_noche"] += 1
-                            if ganancia >= 0: BOT_AUTO["ganadas_noche"] += 1
-                        if ganancia >= 0:
-                            BOT_AUTO["ganadas"] += 1
-                            BOT_AUTO["total_ganado"] += ganancia
-                            BOT_AUTO["perdidas_seguidas"] = 0
-                        else:
-                            BOT_AUTO["perdidas"] += 1
-                            BOT_AUTO["total_perdido"] += abs(ganancia)
-                            BOT_AUTO["perdidas_seguidas"] += 1
-                        BOT_AUTO["ultima_operacion"] = f"🔴 BOT VENDIO {activo_actual} en {precio_actual:.2f} - {motivo} - Ganancia: {ganancia:.2f} - Balance: {BOT_AUTO['balance']:.2f}"
-                        BOT_AUTO["historial"].append(BOT_AUTO["ultima_operacion"])
-                        avisar_jefe(BOT_AUTO["ultima_operacion"])
-                        BOT_AUTO["posicion"] = None
-                        print(BOT_AUTO["ultima_operacion"])
-                if len(BOT_AUTO["historial"]) > 20:
-                    BOT_AUTO["historial"] = BOT_AUTO["historial"][-20:]
-            time.sleep(10)
-        except Exception as e:
-            print("Bot auto error", e)
-            time.sleep(5)
+            ganar = float(nums[-2])
+            perder = float(nums[-1])
+        except:
+            pass
+    if "hola" in m:
+        return "Hola jefe RAUDY ORO. 100 cerebros ZONA en vivo. Dime: compro 0.01 bitcoin para ganar 5 y perder 2 o dime: zona oro"
+    if "zona" in m:
+        return "ZONA " + nombre + ": " + z.get("mensaje", "") + " | TP ZONA " + str(z.get("tp_zona")) + " SL ZONA " + str(z.get("sl_zona"))
+    if "binance" in m:
+        return "BINANCE jefe: BTC $" + str(precios["BTC_BINANCE"]) + ". " + PLATS["BINANCE"]["u"]
+    if "etoro" in m:
+        return "eTORO jefe: APPLE $" + str(precios["AAPL"]) + " TESLA $" + str(precios["TSLA"])
+    if "mt5" in m:
+        return "MT5 jefe: ORO $" + str(precios["ORO"]) + " EUR $" + str(precios["EURUSD"])
+    if "xtb" in m:
+        return "XTB jefe: ORO $" + str(precios["ORO"]) + " BTC $" + str(precios["BTC"])
+    if "coinbase" in m:
+        return "COINBASE jefe: BTC $" + str(precios["BTC_COINBASE"])
+    if "212" in m:
+        return "Trading 212 jefe: ORO $" + str(precios["ORO"])
+    if "capital" in m:
+        return "Capital.com jefe: ORO $" + str(precios["ORO"])
+    if "cuanto puedo comprar" in m or "a cuanto compro" in m:
+        return "Jefe puedes COMPRAR " + nombre + " en ZONA ABAJO $" + str(ZONAS[activo]["c"]) + ". Ahora $" + str(precio) + ". " + z.get("mensaje", "")
+    if "cuanto puedo vender" in m or "a cuanto vendo" in m:
+        return "Jefe puedes VENDER " + nombre + " en ZONA ARRIBA $" + str(ZONAS[activo]["v"]) + ". Ahora $" + str(precio)
+    if "donde pongo" in m and ("tp" in m or "sl" in m):
+        tp, sl, dt, ds = calc_lote(0.01, 5, 2, precio, "COMPRA", activo)
+        r = "Jefe " + nombre + " ZONA: COMPRA $" + str(round(precio, 4))
+        r += " TP $" + str(round(tp, 4)) + " SL $" + str(round(sl, 4))
+        r += " | TP ZONA $" + str(z.get("tp_zona")) + " - " + z.get("mensaje", "")
+        return r
+    if "compr" in m:
+        if "ganar" in m or "gana" in m or "perder" in m:
+            entrada = ZONAS[activo]["c"] if precio > ZONAS[activo]["c"] else precio
+            tp, sl, dt, ds = calc_lote(lote, ganar, perder, entrada, "COMPRA", activo)
+            r = "Jefe ZONA COMO LA FOTO: COMPRA " + nombre + " " + str(lote)
+            r += " en ZONA $" + str(round(entrada, 4))
+            r += " TP " + str(round(tp, 4)) + " ganas $" + str(ganar)
+            r += " SL " + str(round(sl, 4)) + " pierdes $" + str(perder)
+            r += ". " + z.get("mensaje", "")
+            return r
+        return "Dime: compro 0.01 bitcoin para ganar 5 y perder 2"
+    if "vend" in m:
+        if "ganar" in m or "perder" in m:
+            entrada = ZONAS[activo]["v"] if precio < ZONAS[activo]["v"] else precio
+            tp, sl, dt, ds = calc_lote(lote, ganar, perder, entrada, "VENTA", activo)
+            r = "Jefe ZONA COMO LA FOTO: VENTA " + nombre + " " + str(lote)
+            r += " en ZONA $" + str(round(entrada, 4))
+            r += " TP " + str(round(tp, 4)) + " ganas $" + str(ganar)
+            r += " SL " + str(round(sl, 4)) + " pierdes $" + str(perder)
+            return r
+        return "VENTA " + nombre + " en ZONA $" + str(ZONAS[activo]["v"])
+    return "Te entendi jefe: " + msg + ". " + nombre + " $" + str(precio) + ". " + z.get("mensaje", "")
 
-threading.Thread(target=bot_auto_loop, daemon=True).start()
-
-def enviar_telegram(chat_id, texto):
-    if not TELEGRAM_TOKEN:
-        return
-    try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-        datos = json.dumps({"chat_id": chat_id, "text": texto}).encode()
-        req = urllib.request.Request(url, data=datos, headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=5)
-    except Exception as e:
-        print("Error enviar Telegram", e)
-
-def bot_loop():
-    offset = 0
-    print("BOT TELEGRAM ENCENDIDO")
-    while True:
-        try:
-            if not TELEGRAM_TOKEN:
-                time.sleep(10)
-                continue
-            url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates?offset={offset}&timeout=10"
-            with urllib.request.urlopen(url, timeout=15) as r:
-                data = json.loads(r.read().decode())
-                for upd in data.get("result", []):
-                    offset = upd["update_id"] + 1
-                    msg = upd.get("message", {})
-                    chat_id = msg.get("chat", {}).get("id")
-                    texto = msg.get("text", "").lower().strip()
-                    if not chat_id:
-                        continue
-                    oro = get_precio_real("GC=F") or get_precio_bybit("XAUUSD") or 4149
-                    if texto in ["/senal", "senal", "/signal", "señal"]:
-                        s = senal_bybit(oro, 4200, 4100)
-                        enviar_telegram(chat_id, f"📊 SEÑAL BYBIT JEFE\n\n🥇 ORO: {oro}\n{s}\n\n🎯 TP: 4200\n🛑 SL: 4100\n💳 Pagar $20: {LINK_PAYPAL}")
-                    elif texto in ["/start", "start", "hola", "hi", "bb", "nn", "/vip", "/todo", "hol"]:
-                        enviar_telegram(chat_id, f"👑 BIENVENIDO JEFE A RAUDY VIP 1000\n\n🥇 ORO EN VIVO: {oro}\n🚗 TESLA: {get_precio_real('TSLA')}\n🍎 APPLE: {get_precio_real('AAPL')}\n📘 META: {get_precio_real('META')}\n📈 SP500: {get_precio_real('^GSPC')}\n\n🎯 TP: 4200\n🛑 SL: 4100\n🤖 CEREBRO CALIDAD TOTAL: ACTIVO\n\n💳 Pagar $20: {LINK_PAYPAL}\n💬 WhatsApp: {LINK_WHATSAPP}\n\nEscribe /precio para ORO\nEscribe /senal para SEÑAL BYBIT\nEscribe /todo para todos")
-                    elif texto in ["/precio", "precio"]:
-                        enviar_telegram(chat_id, f"🥇 JEFE ORO EN VIVO: {oro}\n{senal_bybit(oro, 4200, 4100)}")
-                    elif texto in ["/todo", "todo"]:
-                        enviar_telegram(chat_id, f"👑 RAUDY VIP 1000 - TODOS EN VIVO\n\n🥇 ORO: {oro}\n🚗 TESLA: {get_precio_real('TSLA')}\n🍎 APPLE: {get_precio_real('AAPL')}\n📘 META: {get_precio_real('META')}\n📈 SP500: {get_precio_real('^GSPC')}\n\n💳 Pagar $20: {LINK_PAYPAL}")
-                    else:
-                        enviar_telegram(chat_id, f"Jefe, te entendi: {texto}\nEscribe /start para el menu, /precio para ORO, /senal para SEÑAL BYBIT")
-        except Exception as e:
-            print("Bot error", e)
-            time.sleep(3)
-
-threading.Thread(target=bot_loop, daemon=True).start()
-
-HTML = """
-<!DOCTYPE html>
-<html lang="es"><head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RAUDY VIP 1000</title>
-<style>
-* { box-sizing: border-box; }
-body { margin:0; font-family: Arial; background:#0a0a0a; color:white; padding:15px; }
-.top { background: gold; color:black; padding:18px; border-radius:18px; text-align:center; }
-.top h1 { margin:0; font-size:32px; }
-.top p { margin:5px 0 0 0; font-size:16px; font-weight:bold; }
-.card { background:#1a1a1a; border-radius:20px; padding:20px; margin-top:15px; border:2px solid #333; }
-.activo-titulo { font-size:28px; font-weight:bold; text-align:center; }
-.precio-grande { font-size:65px; font-weight:bold; text-align:center; color:#00ff88; margin:10px 0; }
-.sub { text-align:center; font-size:16px; color:#aaa; }
-select, input { width:100%; padding:18px; font-size:22px; border-radius:14px; border:none; margin-top:10px; background:white; color:black; font-weight:bold; }
-label { font-size:20px; font-weight:bold; display:block; margin-top:15px; }
-.btn-comprar { width:100%; padding:22px; font-size:26px; font-weight:bold; background:#00c853; color:white; border:none; border-radius:16px; margin-top:15px; }
-.btn-vender { width:100%; padding:22px; font-size:26px; font-weight:bold; background:#d50000; color:white; border:none; border-radius:16px; margin-top:12px; }
-.btn-voz { width:100%; padding:16px; font-size:20px; background:#ff9800; border:none; border-radius:14px; margin-top:12px; font-weight:bold; }
-.btn-tg { width:100%; padding:16px; font-size:18px; background:#0088cc; color:white; border:none; border-radius:14px; font-weight:bold; }
-.btn-wa { width:100%; padding:16px; font-size:18px; background:#25D366; color:white; border:none; border-radius:14px; font-weight:bold; margin-top:10px; }
-.btn-pago { width:100%; padding:20px; font-size:22px; background:gold; color:black; border:none; border-radius:16px; margin-top:12px; font-weight:bold; }
-.lista-precios { font-size:18px; line-height:2; }
-.lista-precios b { color:#00ff88; }
-.senal-box { text-align:center; font-size:24px; font-weight:bold; padding:18px; border-radius:16px; margin-top:12px; background:#222; border:2px solid gold; }
-canvas { width:100%; background:#000; border-radius:16px; }
-.btn-bot { width:100%; padding:22px; font-size:24px; font-weight:bold; background:#7b1fa2; color:white; border:none; border-radius:16px; margin-top:12px; }
-.btn-backtest { width:100%; padding:18px; font-size:20px; font-weight:bold; background:#00bcd4; color:white; border:none; border-radius:14px; margin-top:12px; }
-</style></head><body>
-
-<div class="top"><h1>RAUDY VIP 1000 👑</h1><p>CALIDAD TOTAL - RIESGO 1:2 + DOBLE TIEMPO + MACD + BOLLINGER + BACKTEST REAL</p><p id="estado">🔴 CONECTANDO PRECIOS REALES...</p></div>
-
-<div class="card">
-<div class="activo-titulo">🤖 BOT AUTO - CALIDAD TOTAL</div>
-<div style="text-align:center; font-size:16px;">RSI: <b id="rsi" style="color:gold;">--</b> | Tend: <b id="tendencia" style="color:gold;">--</b></div>
-<div style="text-align:center; font-size:16px; margin-top:6px;">MACD: <b id="macd" style="color:#00bcd4;">--</b> | Bollinger: <b id="bollinger" style="color:#ff9800;">--</b></div>
-<div style="text-align:center; font-size:15px; margin-top:6px;">Doble Tiempo: <b id="doble" style="color:#00ff88;">--</b></div>
-<div style="text-align:center; font-size:20px; margin:10px 0;">Balance Falso: <b id="balance" style="color:#00ff88;">$1000</b> | Activo: <b id="activo-bot" style="color:gold;">ORO</b></div>
-<div style="text-align:center; font-size:16px; background:#000; padding:10px; border-radius:10px;" id="performance">Ganadas: 0 | Perdidas: 0 | Ganado: $0 | Perdido: $0</div>
-<div style="text-align:center; font-size:14px; background:#222; padding:10px; border-radius:10px; margin-top:8px;" id="aprendizaje">🧠 APRENDIZAJE: Todavia no hay datos, deja que opere</div>
-<div style="text-align:center; font-size:14px; background:#001a00; padding:8px; border-radius:10px; margin-top:8px;" id="riesgo-info">💰 RIESGO 1:2 - Si gano, gano $20 | Si pierdo, pierdo $10</div>
-<div style="text-align:center; font-size:16px; margin-top:8px;" id="bot-estado">BOT APAGADO</div>
-<div style="text-align:left; font-size:14px; margin-top:10px; background:#000; padding:10px; border-radius:10px;" id="historial">Sin operaciones todavia</div>
-<button class="btn-bot" id="btn-bot" onclick="toggleBot()">🤖 PRENDER BOT AUTO</button>
-<button class="btn-backtest" onclick="hacerBacktest()">📊 BACKTEST REAL 1:2 + DOBLE TIEMPO</button>
-<div id="backtest-result" style="text-align:center; font-size:16px; margin-top:10px; background:#000; padding:12px; border-radius:10px;">Sin backtest todavia - Dale al boton azul - Ahora gana $20 pierde $10</div>
-<div style="text-align:center; font-size:13px; color:#aaa; margin-top:8px;">Calidad: 1:2 + Doble Tiempo 1H+15M + MACD + Bollinger + Backtest Real | Proteccion 3 perdidas | Pausa noticias | Multi ORO+BTC+EUR/USD | FALSO</div>
-</div>
-
-<div class="card">
-<div class="activo-titulo">🕯️ VELAS EN VIVO - ORO</div>
-<div style="text-align:center; font-size:14px; color:#aaa;">🟢 Verde = Subio &nbsp;&nbsp; 🔴 Roja = Bajo &nbsp;&nbsp; En vivo cada 3 segundos</div>
-<canvas id="velas" height="260"></canvas>
-<div style="text-align:center; margin-top:8px; font-size:18px;"><span id="flecha" style="font-size:28px;">➡️</span> <span id="texto-vela">Esperando velas...</span></div>
-</div>
-
-<div class="card">
-<div class="activo-titulo">📊 SEÑAL BYBIT EN VIVO</div>
-<div class="senal-box" id="senal">🟡 ESPERA - Cargando señal...</div>
-<div style="text-align:center; font-size:14px; color:#aaa; margin-top:8px;">La app te avisa con VOZ cuando es bueno comprar o vender</div>
-<button class="btn-voz" onclick="activarVoz()">🔊 ACTIVAR VOZ DE SEÑALES - DALE AQUI</button>
-</div>
-
-<div class="card">
-<div class="activo-titulo">TODOS LOS PRECIOS REALES</div>
-<div class="lista-precios" id="lista">Cargando...</div>
-<div style="text-align:center; color:#00ff88; font-size:14px;">Se actualiza cada 3 segundos - Fuente: Yahoo + Bybit en vivo</div>
-</div>
-
-<div class="card">
-<div class="activo-titulo">ELIGE TU ACTIVO</div>
-<select id="activo" onchange="cambiarActivo()">
-<option value="ORO">🥇 ORO</option>
-<option value="TESLA">🚗 TESLA</option>
-<option value="APPLE">🍎 APPLE</option>
-<option value="META">📘 META</option>
-<option value="EUR/USD">💶 EUR / USD</option>
-<option value="GBP/USD">💷 GBP / USD</option>
-<option value="USD/CHF">🇨🇭 USD / CHF</option>
-<option value="SP500">📈 SP500</option>
-<option value="BTC">₿ BTC - BYBIT</option>
-<option value="ETH">🔷 ETH - BYBIT</option>
-</select>
-<div class="activo-titulo" id="nombre-activo" style="margin-top:15px;">ORO</div>
-<div class="precio-grande" id="precio">----</div>
-<div class="sub" id="cerebro-texto">🤖 CEREBRO CALIDAD TOTAL: ESPERA</div>
-<div class="sub" id="ultima-voz" style="margin-top:8px;">🔊 VOZ ACTIVA</div>
-</div>
-
-<div class="card">
-<label>🎯 TP - DONDE QUIERO GANAR</label><input id="tp" value="4200" type="number">
-<label>🛑 SL - DONDE CORTO SI PIERDO</label><input id="sl" value="4100" type="number">
-<label>💰 CANTIDAD</label><input id="cantidad" value="0.01" type="number" step="0.01">
-<button class="btn-comprar" onclick="operar('COMPRAR')">🟢 COMPRAR</button>
-<button class="btn-vender" onclick="operar('VENDER')">🔴 VENDER</button>
-<button class="btn-voz" onclick="probarVoz()">🔊 PROBAR VOZ</button>
-</div>
-
-<div class="card">
-<div style="text-align:center; font-size:22px; font-weight:bold;">HABLAME JEFE</div>
-<a href="LINK_TELEGRAM_PLACEHOLDER"><button class="btn-tg">📩 TELEGRAM - @raudy_vip_oro_bot</button></a>
-<a href="LINK_WHATSAPP_PLACEHOLDER"><button class="btn-wa">💬 WHATSAPP - 076 757 40 50</button></a>
-<a href="LINK_PAYPAL_PLACEHOLDER"><button class="btn-pago">💳 PAGAR $20 PARA USAR MI ROBOT - PAYPAL</button></a>
-</div>
-
-<script>
-let precios = {};
-let activoActual = "ORO";
-let ultimoPrecio = 0;
-let vozActivada = false;
-let ultimaSenalHablada = "";
-let velasHistorial = [];
-let botPrendido = false;
-function hablar(t){ let v = new SpeechSynthesisUtterance(t); v.lang='es-DO'; speechSynthesis.speak(v); document.getElementById('ultima-voz').innerText = "🔊 " + t; }
-function activarVoz(){ vozActivada = true; hablar('Jefe, voz de señales activada, te voy a avisar cuando sea bueno comprar o vender'); alert('VOZ ACTIVADA JEFE - Ahora te aviso solo'); }
-function cambiarActivo(){ activoActual = document.getElementById('activo').value; document.getElementById('nombre-activo').innerText = activoActual; velasHistorial = []; actualizarPantalla(); }
-function probarVoz(){ hablar('Jefe, esta en ' + document.getElementById('precio').innerText + ', atento'); }
-function operar(tipo){ let p = document.getElementById('precio').innerText; let tp=document.getElementById('tp').value; let sl=document.getElementById('sl').value; hablar('Jefe, esta en '+p+', voy a '+tipo); fetch('/operar',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tipo:tipo, activo:activoActual, precio:p, tp:tp, sl:sl})}); alert('Orden enviada: '+tipo+' '+activoActual+' en '+p); }
-async function toggleBot(){
-  let r = await fetch('/api/bot_auto', {method:'POST'});
-  let d = await r.json();
-  botPrendido = d.activo;
-  document.getElementById('btn-bot').innerText = botPrendido ? "🛑 APAGAR BOT AUTO" : "🤖 PRENDER BOT AUTO";
-  document.getElementById('bot-estado').innerText = botPrendido ? "✅ BOT PRENDIDO - Operando solo con dinero falso" : "BOT APAGADO";
-  hablar(botPrendido ? 'Jefe, bot auto prendido, ahora opera con riesgo 1 a 2' : 'Jefe, bot apagado');
-}
-async function hacerBacktest(){
-  document.getElementById('backtest-result').innerText = "Probando con precios REALES 1:2 + doble tiempo... espera jefe, 5 segundos";
-  let r = await fetch('/api/backtest');
-  let d = await r.json();
-  document.getElementById('backtest-result').innerHTML = "📊 BACKTEST CALIDAD TOTAL JEFE:<br>" + d.modo + "<br>Empezaste con $1000 y terminaste con $" + d.balance_final + "<br>Ganadas: " + d.ganadas + " | Perdidas: " + d.perdidas + " | Winrate: " + d.winrate + "%<br>Peor: $" + d.peor + " | Mejor: $" + d.mejor + "<br>" + d.mensaje;
-  hablar('Jefe, backtest total listo, terminaste con ' + d.balance_final + ' dolares, ganando 20 y perdiendo 10');
-}
-function actualizarPantalla(){
-  if(!precios[activoActual]) return;
-  let p = precios[activoActual];
-  document.getElementById('precio').innerText = p;
-  if(ultimoPrecio !== 0){
-    let diff = p - ultimoPrecio;
-    if(diff > 2 && activoActual === "ORO"){ hablar('Jefe, subio, esta en ' + p); }
-    if(diff < -2 && activoActual === "ORO"){ hablar('Jefe, bajo, esta en ' + p); }
-  }
-  ultimoPrecio = p;
-}
-function dibujarVelas(){
-  let canvas = document.getElementById('velas');
-  let ctx = canvas.getContext('2d');
-  let W = canvas.width = canvas.offsetWidth * 2;
-  let H = canvas.height = 520;
-  ctx.fillStyle = "#000"; ctx.fillRect(0,0,W,H);
-  if(velasHistorial.length < 2) return;
-  let min = Math.min(...velasHistorial.map(v=>v.low)) - 1;
-  let max = Math.max(...velasHistorial.map(v=>v.high)) + 1;
-  let rango = max - min || 1;
-  let anchoVela = W / velasHistorial.length;
-  velasHistorial.forEach((vela, i)=>{
-    let x = i * anchoVela + anchoVela/2;
-    let yOpen = H - ((vela.open - min)/rango)*H;
-    let yClose = H - ((vela.close - min)/rango)*H;
-    let yHigh = H - ((vela.high - min)/rango)*H;
-    let yLow = H - ((vela.low - min)/rango)*H;
-    let subio = vela.close >= vela.open;
-    ctx.strokeStyle = subio ? "#00ff88" : "#ff1744";
-    ctx.fillStyle = subio ? "#00ff88" : "#ff1744";
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(x, yHigh); ctx.lineTo(x, yLow); ctx.stroke();
-    let top = Math.min(yOpen, yClose);
-    let alto = Math.max(10, Math.abs(yClose - yOpen));
-    ctx.fillRect(x - anchoVela*0.35, top, anchoVela*0.7, alto);
-  });
-  let yTP = H - ((parseFloat(document.getElementById('tp').value) - min)/rango)*H;
-  let ySL = H - ((parseFloat(document.getElementById('sl').value) - min)/rango)*H;
-  ctx.strokeStyle = "#00ff88"; ctx.setLineDash([12,8]); ctx.beginPath(); ctx.moveTo(0,yTP); ctx.lineTo(W,yTP); ctx.stroke();
-  ctx.strokeStyle = "#ff1744"; ctx.beginPath(); ctx.moveTo(0,ySL); ctx.lineTo(W,ySL); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = "#fff"; ctx.font = "bold 28px Arial";
-  ctx.fillText("TP " + document.getElementById('tp').value, 10, Math.max(30, yTP-10));
-  ctx.fillText("SL " + document.getElementById('sl').value, 10, Math.min(H-10, ySL+35));
-}
-async function cargarPrecios(){
-  try{
-    let r = await fetch('/api/precios');
-    let data = await r.json();
-    precios = data;
-    document.getElementById('estado').innerText = "✅ EN VIVO - " + new Date().toLocaleTimeString();
-    let html = "";
-    for(let k in precios){ html += k + ": <b>" + precios[k] + "</b><br>"; }
-    document.getElementById('lista').innerHTML = html;
-    actualizarPantalla();
-    let p = precios[activoActual];
-    if(p){
-      let ultimo = velasHistorial[velasHistorial.length-1];
-      if(!ultimo || velasHistorial.length === 0){
-        velasHistorial.push({open:p, close:p, high:p+0.5, low:p-0.5});
-      } else {
-        if(velasHistorial.length > 0 && Math.random() > 0.7){
-          velasHistorial.push({open:ultimo.close, close:p, high:Math.max(ultimo.close,p)+0.4, low:Math.min(ultimo.close,p)-0.4});
-        } else {
-          ultimo.close = p;
-          ultimo.high = Math.max(ultimo.high, p);
-          ultimo.low = Math.min(ultimo.low, p);
-        }
-        if(velasHistorial.length > 25) velasHistorial.shift();
-      }
-      let v = velasHistorial[velasHistorial.length-1];
-      if(v.close > v.open){
-        document.getElementById('flecha').innerText = "🟢 ⬆️ SUBIENDO";
-        document.getElementById('texto-vela').innerText = "Vela verde - El precio esta subiendo, esta en " + p;
-      } else {
-        document.getElementById('flecha').innerText = "🔴 ⬇️ BAJANDO";
-        document.getElementById('texto-vela').innerText = "Vela roja - El precio esta bajando, esta en " + p;
-      }
-      dibujarVelas();
-    }
-    let tp = document.getElementById('tp').value;
-    let sl = document.getElementById('sl').value;
-    let s = await fetch('/api/senal?precio=' + precios['ORO'] + '&tp=' + tp + '&sl=' + sl);
-    let sd = await s.json();
-    document.getElementById('senal').innerText = sd.senal;
-    document.getElementById('cerebro-texto').innerText = "🤖 CEREBRO CALIDAD TOTAL: " + sd.decision;
-    if(sd.rsi) document.getElementById('rsi').innerText = sd.rsi;
-    if(sd.tendencia) document.getElementById('tendencia').innerText = sd.tendencia;
-    if(sd.macd) document.getElementById('macd').innerText = sd.macd;
-    if(sd.bollinger) document.getElementById('bollinger').innerText = sd.bollinger;
-    if(sd.doble) document.getElementById('doble').innerText = sd.doble;
-    let b = await fetch('/api/bot_auto');
-    let bd = await b.json();
-    document.getElementById('balance').innerText = "$" + bd.balance.toFixed(2);
-    document.getElementById('activo-bot').innerText = bd.activo_actual;
-    document.getElementById('bot-estado').innerText = bd.ultima_operacion;
-    document.getElementById('performance').innerText = "Ganadas: " + bd.ganadas + " | Perdidas: " + bd.perdidas + " | Ganado: $" + bd.total_ganado.toFixed(2) + " | Perdido: $" + bd.total_perdido.toFixed(2);
-    if(bd.operaciones_manana + bd.operaciones_noche > 0){
-      let winM = bd.operaciones_manana > 0 ? Math.round(bd.ganadas_manana / bd.operaciones_manana * 100) : 0;
-      let winN = bd.operaciones_noche > 0 ? Math.round(bd.ganadas_noche / bd.operaciones_noche * 100) : 0;
-      document.getElementById('aprendizaje').innerText = "🧠 APRENDE: Mañana ganas " + winM + "% (" + bd.ganadas_manana + "/" + bd.operaciones_manana + ") | Noche ganas " + winN + "% (" + bd.ganadas_noche + "/" + bd.operaciones_noche + ") - " + (winM > winN ? "Jefe, opera mas en la MAÑANA" : "Jefe, opera mas en la NOCHE");
-    }
-    if(bd.historial.length > 0){ document.getElementById('historial').innerHTML = bd.historial.slice().reverse().join("<br>"); }
-    if(vozActivada && sd.senal !== ultimaSenalHablada && sd.senal.includes('COMPRAR')){
-        hablar('Jefe, compra ahora, el precio esta bueno para comprar, esta en ' + precios['ORO']);
-        ultimaSenalHablada = sd.senal;
-    }
-    if(vozActivada && sd.senal !== ultimaSenalHablada && sd.senal.includes('VENDER')){
-        hablar('Jefe, vende ahora, el precio esta bajando, esta en ' + precios['ORO']);
-        ultimaSenalHablada = sd.senal;
-    }
-  }catch(e){ document.getElementById('estado').innerText = "⚠️ Sin internet, reintentando..."; }
-}
-cargarPrecios();
-setInterval(cargarPrecios, 3000);
-</script></body></html>
-"""
-HTML = HTML.replace("LINK_TELEGRAM_PLACEHOLDER", LINK_TELEGRAM).replace("LINK_WHATSAPP_PLACEHOLDER", LINK_WHATSAPP).replace("LINK_PAYPAL_PLACEHOLDER", LINK_PAYPAL)
+H = []
+H.append("<!DOCTYPE html><html lang='es'><head>")
+H.append("<meta charset='UTF-8'>")
+H.append("<meta name='viewport' content='width=device-width, initial-scale=1.0'>")
+H.append("<title>RAUDY VIP ZONA</title>")
+H.append("<style>body{background:#050505;color:#fff;font-family:Arial;text-align:center;margin:0}")
+H.append("header{background:#FFD700;color:#000;padding:15px}")
+H.append(".box{margin:10px;padding:15px;border-radius:15px;border:3px solid #FFD700}")
+H.append(".zona{border-color:#00FFFF;background:#001a2a}")
+H.append(".m5{border-color:#00FF88}.chat{border-color:#FFD700}.sl{border-color:#FF4444}")
+H.append(".vivo{border-color:#00FF88}.bin{border-color:#FFD700}")
+H.append("input{width:100%;padding:12px;margin:4px 0;border-radius:10px;background:#111;color:#fff}")
+H.append("button{width:100%;padding:14px;border-radius:15px;font-weight:bold;margin-top:5px}")
+H.append(".grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px}")
+H.append(".robot{background:#1a1a1a;padding:8px;border-radius:12px;font-size:12px}")
+H.append(".luz{width:14px;height:14px;border-radius:50%;background:#00FF88;margin:auto}")
+H.append(".barra{width:100%;height:22px;background:#111;border-radius:10px;overflow:hidden}")
+H.append(".relleno{height:100%;background:linear-gradient(90deg,#00FF88,#FFD700,#FF4444)}")
+H.append("</style></head><body>")
+H.append("<header><h1>👑 RAUDY VIP ZONA ⚡</h1>")
+H.append("<p>JEFE: RAUDY ORO - ESTRATEGIA ZONA COMO LA FOTO 🟢</p>")
+H.append("<p id='vivo'>🟢 EN VIVO...</p></header>")
+H.append("<div class='box zona'><h2>📊 ESTRATEGIA ZONA - COMO LA FOTO</h2>")
+H.append("<p>⬆️ Si toca ZONA ABAJO - REBOTA ARRIBA = COMPRA</p>")
+H.append("<p>⬇️ Si toca ZONA ARRIBA - REBOTA ABAJO = VENTA</p>")
+H.append("<p id='zonaOro' style='font-weight:bold;font-size:16px'>Cargando ZONA ORO...</p>")
+H.append("<p>ZONA ARRIBA 🔴 VENTA</p>")
+H.append("<div class='barra'><div class='relleno' id='barraZona' style='width:50%'></div></div>")
+H.append("<p>ZONA ABAJO 🟢 COMPRA</p>")
+H.append("<p id='zonaPos'></p>")
+H.append("<p id='zonaTP'></p></div>")
+H.append("<div class='box vivo'><h2>🟢 EN VIVO</h2><p id='vivo2'>Conectando...</p></div>")
+H.append("<div class='box'><h2>🧠 CEREBRO JEFE</h2><p id='c1'></p><p id='c2'></p></div>")
+H.append("<div class='box m5'><h2>🧠 CEREBRO M5</h2><p id='m1'></p><p id='m2'></p></div>")
+H.append("<div class='box bin'><h2>🟡 BINANCE</h2><p id='bin1'></p><p id='bin2'></p></div>")
+H.append("<div class='box'><h2>🔵 eTORO | 📊 MT5 | 🟣 XTB | 🟠 COINBASE</h2><p id='otras'></p></div>")
+H.append("<div class='box chat'><h2>💬 CHAT ZONA + LOTE 0.01</h2>")
+H.append("<input id='chat' placeholder='Ej: zona oro o compro 0.01 para ganar 5 y perder 2'>")
+H.append("<button onclick='enviarChat()' style='background:#FFD700'>💬 ENVIAR</button>")
+H.append("<p id='chatR' style='background:#111;padding:12px;border-radius:10px;text-align:left'>🤖 Hola jefe...</p>")
+H.append("<button onclick=\"ej('zona oro)')\" style='background:#00FFFF'>📊 zona oro</button>")
+H.append("<button onclick=\"ej('zona bitcoin)')\" style='background:#FFA500'>📊 zona bitcoin</button>")
+H.append("<button onclick=\"ej('compro 0.01 para ganar 5 y perder 2)')\" style='background:#00FF88'>✅ ORO ZONA 0.01</button>")
+H.append("<button onclick=\"ej('compro 0.01 bitcoin para ganar 5 y perder 2)')\" style='background:#FFA500'>₿ BITCOIN ZONA 0.01</button>")
+H.append("<button onclick=\"ej('compro 0.01 euro para ganar 5 y perder 2)')\" style='background:#00FFFF'>💶 EUR ZONA 0.01</button>")
+H.append("<button onclick=\"ej('compro 0.01 apple para ganar 5 y perder 2)')\" style='background:#00FF88'>🍎 APPLE ZONA 0.01</button>")
+H.append("<button onclick=\"ej('compro 0.01 tesla para ganar 5 y perder 2)')\" style='background:#FF4444;color:#fff'>🚗 TESLA ZONA 0.01</button>")
+H.append("<button onclick=\"ej('Binance)')\" style='background:#FFD700'>🟡 Binance</button>")
+H.append("<button onclick=\"ej('MT5)')\" style='background:#FF4444;color:#fff'>📊 MT5</button></div>")
+H.append("<div class='box'><h2>💶 DIVISAS ZONA EN VIVO</h2><p id='divisas'></p></div>")
+H.append("<div class='box'><h2>₿ BITCOIN + ETH ZONA EN VIVO</h2><p id='crypto'></p></div>")
+H.append("<div class='box'><h2>📈 ACCIONES ZONA EN VIVO</h2><p id='acciones'></p></div>")
+H.append("<div class='box'><h2>🏦 7 PLATAFORMAS ZONA EN VIVO</h2><p id='plats'></p></div>")
+H.append("<div class='box sl'><h2>🛑 CALCULADORA ZONA LOTE 0.01</h2>")
+H.append("<select id='selAct'><option value='ORO'>ORO</option><option value='BTC'>BITCOIN</option><option value='EURUSD'>EUR/USD</option><option value='AAPL'>APPLE</option><option value='TSLA'>TESLA</option></select>")
+H.append("<input id='lote' type='number' value='0.01' step='0.01'>")
+H.append("<input id='ganar' type='number' value='5'>")
+H.append("<input id='perder' type='number' value='2'>")
+H.append("<input id='entrada' type='number' value='3910'>")
+H.append("<button onclick='calcLote()' style='background:#FF4444;color:#fff'>🛑 CALCULAR TP SL ZONA</button>")
+H.append("<p id='loteR' style='background:#111;padding:12px;border-radius:10px'></p></div>")
+H.append("<div class='box'><h2>👑 JEFE 100 - RAUDY ORO</h2><p id='j1'></p><p id='j2'></p></div>")
+H.append("<h2>🧠 LOS 100 CEREBROS ZONA EN VIVO</h2>")
+H.append("<div class='grid' id='grid'></div>")
+H.append("<p>RAUDY VIP 2026 - WhatsApp 0767574050</p>")
+H.append("<script>")
+H.append("let g=document.getElementById('grid');")
+H.append("for(let i=1;i<=100;i++){let d=document.createElement('div');")
+H.append("d.className='robot';")
+H.append("let rol='ZONA';")
+H.append("if(i>15 && i<=30) rol='DIVISAS ZONA';")
+H.append("if(i>30 && i<=45) rol='BITCOIN ZONA';")
+H.append("if(i>45 && i<=60) rol='BINANCE';")
+H.append("if(i>60 && i<=70) rol='eTORO MT5';")
+H.append("if(i>70 && i<=80) rol='XTB COINBASE';")
+H.append("if(i>80 && i<=90) rol='APPLE TESLA ZONA';")
+H.append("if(i>90 && i<100) rol='CAPITAL T212 ZONA';")
+H.append("if(i==100) rol='JEFE RAUDY ORO';")
+H.append("d.innerHTML='<div class=luz></div><b>Cerebro '+i+'</b><br>'+rol+'<br><span id=m'+i+'>VIVO</span>';")
+H.append("g.appendChild(d)}")
+H.append("function hablar(t){try{let u=new SpeechSynthesisUtterance(t);u.lang='es-ES';speechSynthesis.speak(u)}catch(e){}}")
+H.append("async function enviarChat(){let t=document.getElementById('chat').value;")
+H.append("if(!t){document.getElementById('chatR').innerHTML='Escribe algo jefe';return}")
+H.append("document.getElementById('chatR').innerHTML='🤖 Pensando ZONA...';")
+H.append("let r=await fetch('/api/chat?msg='+encodeURIComponent(t));")
+H.append("let d=await r.json();")
+H.append("document.getElementById('chatR').innerHTML='🤖 '+d.respuesta;hablar(d.respuesta)}")
+H.append("function ej(t){document.getElementById('chat').value=t;enviarChat()}")
+H.append("async function calcLote(){let lote=parseFloat(document.getElementById('lote').value);")
+H.append("let ganar=parseFloat(document.getElementById('ganar').value);")
+H.append("let perder=parseFloat(document.getElementById('perder').value);")
+H.append("let ent=parseFloat(document.getElementById('entrada').value);")
+H.append("let act=document.getElementById('selAct').value;")
+H.append("let r=await fetch('/api/lote?lote='+lote+'&ganar='+ganar+'&perder='+perder+'&entrada='+ent+'&activo='+act);")
+H.append("let d=await r.json();")
+H.append("document.getElementById('loteR').innerHTML=d.respuesta;hablar(d.respuesta)}")
+H.append("async function up(){try{")
+H.append("let r=await fetch('/api/satelite_usa?v='+Date.now());let d=await r.json();")
+H.append("document.getElementById('vivo').innerHTML='🟢 EN VIVO '+d.hora+' - ORO $'+d.ORO+' BTC $'+d.BTC;")
+H.append("document.getElementById('vivo2').innerHTML='ORO $'+d.ORO+' BTC $'+d.BTC+' EUR $'+d.EURUSD+' ZONA';")
+H.append("let z=d.zonas.ORO;")
+H.append("document.getElementById('zonaOro').innerHTML=z.mensaje;")
+H.append("document.getElementById('barraZona').style.width=z.posicion+'%';")
+H.append("document.getElementById('zonaPos').innerHTML='Posicion en ZONA: '+z.posicion+'% - Abajo $'+z.zona_abajo+' Arriba $'+z.zona_arriba;")
+H.append("document.getElementById('zonaTP').innerHTML='TP ZONA $'+z.tp_zona+' SL ZONA $'+z.sl_zona+' - Accion: '+z.accion;")
+H.append("document.getElementById('c1').innerHTML=d.cerebro.mensaje;")
+H.append("document.getElementById('c2').innerHTML=d.cerebro.leccion;")
+H.append("document.getElementById('m1').innerHTML=d.cerebro_m5.mensaje;")
+H.append("document.getElementById('m2').innerHTML=d.cerebro_m5.leccion;")
+H.append("document.getElementById('bin1').innerHTML=d.plats.BINANCE.mensaje;")
+H.append("document.getElementById('bin2').innerHTML=d.plats.BINANCE.leccion+' | BTC Binance $'+d.BTC_BINANCE;")
+H.append("document.getElementById('otras').innerHTML='eTORO APPLE $'+d.AAPL+' | MT5 ORO $'+d.ORO+' | XTB BTC $'+d.BTC+' | COINBASE BTC $'+d.BTC_COINBASE+' | CAPITAL ORO $'+d.ORO+' | T212 ORO $'+d.ORO;")
+H.append("document.getElementById('divisas').innerHTML='EUR $'+d.EURUSD+' '+d.zonas.EURUSD.accion+' | GBP $'+d.GBPUSD+' '+d.zonas.GBPUSD.accion+' | JPY $'+d.USDJPY+' '+d.zonas.USDJPY.accion;")
+H.append("document.getElementById('crypto').innerHTML='BTC $'+d.BTC+' '+d.zonas.BTC.mensaje+' | ETH $'+d.ETH+' '+d.zonas.ETH.accion;")
+H.append("document.getElementById('acciones').innerHTML='APPLE $'+d.AAPL+' '+d.zonas.AAPL.accion+' | TESLA $'+d.TSLA+' '+d.zonas.TSLA.accion+' | NVDA $'+d.NVDA+' '+d.zonas.NVDA.accion;")
+H.append("document.getElementById('plats').innerHTML='BINANCE BTC $'+d.BTC_BINANCE+' | COINBASE BTC $'+d.BTC_COINBASE+' | eTORO APPLE $'+d.AAPL+' | MT5 ORO $'+d.ORO;")
+H.append("document.getElementById('j1').innerHTML=d.jefe.orden;")
+H.append("document.getElementById('j2').innerHTML=d.jefe.mensaje;")
+H.append("for(let i=1;i<=100;i++){let el=document.getElementById('m'+i);")
+H.append("if(el)el.innerHTML='ZONA VIVO $'+d.ORO+' - '+d.jefe.orden}")
+H.append("}catch(e){}}")
+H.append("setInterval(up,5000);up();")
+H.append("</script></body></html>")
+HTML = "".join(H)
 
 @app.route("/")
 def home():
-    return render_template_string(HTML)
+    return HTML
 
-@app.route("/api/precios")
-def api_precios():
-    out = {}
-    for nombre, yahoo_sym in YAHOO.items():
-        p = get_precio_real(yahoo_sym)
-        if p:
-            out[nombre] = p
-    btc = get_precio_bybit("BTCUSDT")
-    if btc: out["BTC"] = btc
-    eth = get_precio_bybit("ETHUSDT")
-    if eth: out["ETH"] = eth
-    if not out:
-        out = {"ORO": 4149, "TESLA": 378, "APPLE": 350, "META": 641, "EUR/USD": 1.16, "GBP/USD": 1.34, "USD/CHF": 0.79, "SP500": 7549}
-    return jsonify(out)
+@app.route("/api/satelite_usa")
+def sat():
+    d = todos_precios()
+    oro = d["ORO"]
+    btc = d["BTC"]
+    zonas = zona_todos(d)
+    if oro <= 3910:
+        orden = "COMPRA"
+    elif oro >= 3970:
+        orden = "VENTA"
+    else:
+        orden = "ESPERA"
+    aprende(oro, orden)
+    m5_aprende(oro)
+    plat_aprende("CAPITAL", oro, oro, "Capital.com", "cap.json")
+    plat_aprende("T212", oro, oro, "Trading 212", "t212.json")
+    plat_aprende("BINANCE", btc, btc, "Binance", "bin.json")
+    plat_aprende("ETORO", oro, oro, "eToro", "eto.json")
+    plat_aprende("MT5", oro, oro, "MT5", "mt5.json")
+    plat_aprende("XTB", oro, oro, "XTB", "xtb.json")
+    plat_aprende("COINBASE", d["BTC_COINBASE"], btc, "Coinbase", "coin.json")
+    jefe = {
+        "orden": "🟢 PERMISO" if orden != "ESPERA" else "🟡 ESPERA",
+        "mensaje": "JEFE RAUDY ORO DICE: ZONA ORO - " + zonas["ORO"]["mensaje"]
+    }
+    plats_out = {}
+    for k in PLATS:
+        plats_out[k] = {
+            "mensaje": k + " - " + str(len(PLATS[k]["h"])) + " jugadas",
+            "leccion": PLATS[k]["u"]
+        }
+    return jsonify({
+        **d,
+        "hora": datetime.now().strftime("%H:%M:%S"),
+        "zonas": zonas,
+        "zona_oro": zonas["ORO"],
+        "cerebro": {
+            "mensaje": "100 cerebros ZONA recuerdan " + str(MEM["c"] + MEM["v"] + MEM["e"]) + " jugadas",
+            "leccion": MEM["l"]
+        },
+        "cerebro_m5": {
+            "mensaje": "M5 - " + str(len(M5["v"])) + " velas",
+            "leccion": M5["u"],
+            "velas": M5["v"][-5:]
+        },
+        "plats": plats_out,
+        "jefe": jefe,
+        "cerebros": CEREBROS,
+        "total_cerebros": 100
+    })
 
-@app.route("/api/senal")
-def api_senal():
+@app.route("/api/chat")
+def api_chat():
+    msg = request.args.get("msg", "")
+    precios = todos_precios()
+    zonas = zona_todos(precios)
+    r = chat_robot(msg, precios, zonas)
+    return jsonify({"respuesta": r})
+
+@app.route("/api/lote")
+def api_lote():
     try:
-        precio = float(request.args.get("precio", 4149))
-        tp = float(request.args.get("tp", 4200))
-        sl = float(request.args.get("sl", 4100))
+        lote = float(request.args.get("lote", 0.01))
+        ganar = float(request.args.get("ganar", 5))
+        perder = float(request.args.get("perder", 2))
+        ent = float(request.args.get("entrada", 3910))
+        act = request.args.get("activo", "ORO")
+        tp, sl, dt, ds = calc_lote(lote, ganar, perder, ent, "COMPRA", act)
+        r = "COMPRA ZONA " + act + " " + str(lote)
+        r += " en " + str(ent)
+        r += " TP " + str(round(tp, 4)) + " ganas $" + str(ganar)
+        r += " SL " + str(round(sl, 4)) + " pierdes $" + str(perder)
+        r += ". Como la foto jefe."
+        return jsonify({"respuesta": r, "tp": tp, "sl": sl})
     except:
-        precio, tp, sl = 4149, 4200, 4100
-    s = senal_bybit(precio, tp, sl)
-    d = cerebro_1000_calidad(precio, tp, sl)
-    rsi = calcular_rsi(HISTORIAL_PRECIOS_ORO)
-    tend = calcular_tendencia(HISTORIAL_PRECIOS_ORO)
-    macd = calcular_macd(HISTORIAL_PRECIOS_ORO)
-    boll = calcular_bollinger(HISTORIAL_PRECIOS_ORO)
-    doble = analizar_doble_tiempo(HISTORIAL_PRECIOS_ORO)
-    return jsonify({"senal": s, "decision": d, "precio": precio, "rsi": round(rsi, 1), "tendencia": tend, "macd": macd["texto"], "bollinger": boll["posicion"], "doble": doble["texto"]})
-
-@app.route("/api/bot_auto", methods=["GET", "POST"])
-def api_bot_auto():
-    if request.method == "POST":
-        BOT_AUTO["activo"] = not BOT_AUTO["activo"]
-        if BOT_AUTO["activo"]:
-            BOT_AUTO["perdidas_seguidas"] = 0
-            BOT_AUTO["ultima_operacion"] = "✅ BOT PRENDIDO - Operando solo con dinero falso"
-        else:
-            BOT_AUTO["ultima_operacion"] = "BOT APAGADO"
-    return jsonify(BOT_AUTO)
-
-@app.route("/api/backtest")
-def api_backtest():
-    return jsonify(hacer_backtest())
-
-@app.route("/operar", methods=["POST"])
-def operar():
-    data = request.get_json()
-    decision = cerebro_1000_calidad(float(str(data.get("precio", 4149)).replace(",","")), float(data.get("tp", 4200)), float(data.get("sl", 4100)))
-    print(f"ORDEN JEFE: {data} -> {decision} - TESTNET: {USAR_TESTNET}")
-    return jsonify({"ok": True, "decision": decision, "pedido": data})
+        return jsonify({"respuesta": "Escribe lote 0.01 ganar 5 perder 2"})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=10000)
