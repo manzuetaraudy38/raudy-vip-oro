@@ -3,28 +3,22 @@ import requests
 
 app = Flask(__name__)
 
-# Este link SÍ funciona en Suiza, jefe
-URL = "https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT"
-
 @app.route('/')
 def home():
     try:
-        r = requests.get(URL, timeout=10)
+        # Link BUENO que SÍ funciona en Suiza y USA, jefe
+        url = "https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT"
+        r = requests.get(url, timeout=10)
         data = r.json()
         precio = float(data['price'])
         
-        # Robot señal simple, jefe
-        if precio > 90000:
-            señal = "VENDER"
-        else:
-            señal = "COMPRAR"
-            
+        señal = "VENDER" if precio > 90000 else "COMPRAR"
+        
         return jsonify({
             "robot": "Robot Raudy",
-            "moneda": "BTCUSDT",
             "precio": precio,
             "señal": señal,
-            "estado": "FUNCIONANDO"
+            "estado": "FUNCIONANDO - YA ARREGLADO"
         })
     except Exception as e:
         return jsonify({"error": str(e)})
